@@ -1,0 +1,54 @@
+name: Publish release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions: {}
+
+jobs:
+  publish:
+    if: '!github.event.deleted'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Extract changelog notes
+        shell: python
+        run: |
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ['GITHUB_REF_NAME']
+          lines = Path('CHANGELOG.md').read_text(encoding='utf-8').splitlines()
+          headings = []
+          fence = None
+          for index, line in enumerate(lines):
+              marker = re.match(r' {0,3}(\x60{3,}|~{3,})(.*)', line)
+              if fence:
+                  if marker and marker[1].startswith(fence) and not marker[2].strip():
+                      fence = None
+                  continue
+              if marker:
+                  fence = marker[1]
+              elif line.startswith('## '):
+                  headings.append(index)
+          prefix = f'## [{tag}]('
+          matches = [pos for pos, index in enumerate(headings) if lines[index].startswith(prefix) and lines[index].rstrip().endswith(')')]
+          if len(matches) != 1:
+              raise SystemExit(f'Expected exactly one linked heading for {tag}.')
+          position = matches[0]
+          end = headings[position + 1] if position + 1 < len(headings) else len(lines)
+          notes = '\n'.join(lines[headings[position] + 1:end]).strip()
+          if not notes:
+              raise SystemExit(f'No release notes for {tag}.')
+          Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md

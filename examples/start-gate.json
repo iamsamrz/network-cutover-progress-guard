@@ -1,0 +1,33 @@
+{
+  "status": "start",
+  "reason": "The approved plan fits by the rollback cutoff.",
+  "requested_start": "2026-12-20T04:00:00+00:00",
+  "window_start": "2026-12-20T04:00:00+00:00",
+  "projected_start": "2026-12-20T04:00:00+00:00",
+  "projected_finish": "2026-12-20T04:45:00+00:00",
+  "rollback_deadline": "2026-12-20T04:45:00+00:00",
+  "rollback_slack_seconds": 0,
+  "blockers": [],
+  "projected_timeline": [
+    {
+      "id": "prechecks",
+      "start": "2026-12-20T04:00:00+00:00",
+      "finish": "2026-12-20T04:05:00+00:00"
+    },
+    {
+      "id": "site-a-uplink",
+      "start": "2026-12-20T04:05:00+00:00",
+      "finish": "2026-12-20T04:25:00+00:00"
+    },
+    {
+      "id": "site-b-uplink",
+      "start": "2026-12-20T04:05:00+00:00",
+      "finish": "2026-12-20T04:30:00+00:00"
+    },
+    {
+      "id": "joint-validation",
+      "start": "2026-12-20T04:30:00+00:00",
+      "finish": "2026-12-20T04:45:00+00:00"
+    }
+  ]
+}

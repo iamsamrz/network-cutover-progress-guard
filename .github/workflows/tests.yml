@@ -1,0 +1,131 @@
+name: Tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.14']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unit tests
+        if: matrix.python-version == '3.9'
+        run: python -m unittest discover -s tests -v
+      - name: Check out the released Start Gate
+        if: matrix.python-version == '3.9'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: iamsamrz/network-cutover-start-gate
+          ref: 43f029a14dc55923751066a1c165117c7f3b691f # v1.0.0
+          path: upstream/start-gate
+          persist-credentials: false
+      - name: Check out the released Retry Readiness Checker
+        if: matrix.python-version == '3.9'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: iamsamrz/network-cutover-retry-readiness-checker
+          ref: 409c56121f5c6aaf1a41050ce6a346bd0fef64d5 # v1.0.0
+          path: upstream/retry
+          persist-credentials: false
+      - name: Regenerate the start report and replay three progress snapshots
+        if: matrix.python-version == '3.9'
+        shell: bash
+        run: |
+          diff -u upstream/retry/examples/corrected-plan.json examples/plan.json
+          python upstream/start-gate/start_gate.py --planner upstream/start-gate/examples/planner-report.json \
+            --approval upstream/start-gate/examples/approval-approved.json --start-at 2026-12-19T23:00:00-05:00 \
+            --format json > "$RUNNER_TEMP/start-report.json"
+          diff -u examples/start-gate.json "$RUNNER_TEMP/start-report.json"
+          for case in on-track zero-slack shortfall; do
+            case "$case" in
+              on-track) expected=0; status=on_track; slack=300 ;;
+              zero-slack) expected=0; status=zero_slack; slack=0 ;;
+              shortfall) expected=1; status=at_risk; slack=-300 ;;
+            esac
+            args=(--plan examples/plan.json --start-gate "$RUNNER_TEMP/start-report.json" --progress "examples/$case.json")
+            result=0
+            python progress_guard.py "${args[@]}" --format json > "$RUNNER_TEMP/$case.json" || result=$?
+            test "$result" -eq "$expected"
+            jq -e --arg status "$status" --argjson slack "$slack" \
+              '.status == $status and .rollback_slack_seconds == $slack' "$RUNNER_TEMP/$case.json"
+            result=0
+            python progress_guard.py "${args[@]}" --format markdown >> "$GITHUB_STEP_SUMMARY" || result=$?
+            test "$result" -eq "$expected"
+            printf '\n' >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Run unit tests with coverage
+        if: matrix.python-version == '3.14'
+        run: |
+          python -m pip install 'coverage==7.15.4'
+          python -m coverage run -m unittest discover -s tests -v
+          python -m coverage combine
+          python -m coverage json -o coverage.json
+          {
+            echo '### Cutover progress guard line and branch coverage'
+            echo '~~~text'
+            python -m coverage report -m
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage report
+        if: matrix.python-version == '3.14'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: coverage
+          path: coverage.json
+          if-no-files-found: error
+      - name: Enforce 95% coverage minimum
+        if: matrix.python-version == '3.14'
+        run: |
+          percent=$(jq -er '.totals.percent_covered | numbers' coverage.json)
+          if ! jq -en --argjson percent "$percent" '$percent >= 95' >/dev/null; then
+            echo "::error::Coverage is $percent%, below the 95% minimum."
+            exit 1
+          fi
+          echo "Coverage is $percent%, meeting the 95% minimum."
+
+  publish-coverage:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: coverage-badge
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: coverage
+      - name: Update badge data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo 'Skipping badge publication for a superseded commit.'
+            exit 0
+          fi
+
+          badge=$(jq -ce '
+            .totals
+            | select(.percent_covered | type == "number" and . >= 0 and . <= 100)
+            | {schemaVersion: 1, label: "coverage",
+               message: (.percent_covered_display + "%"),
+               color: (if .percent_covered >= 90 then "brightgreen"
+                       elif .percent_covered >= 75 then "yellowgreen"
+                       else "orange" end)}
+          ' coverage.json)
+          file_sha=$(gh api "repos/$GITHUB_REPOSITORY/contents?ref=coverage-badge" --jq '.[] | select(.name == "coverage-badge.json") | .sha')
+          jq -nc --arg badge "$badge" --arg sha "$file_sha" '
+            {branch: "coverage-badge", message: "Update coverage badge", content: (($badge + "\n") | @base64)}
+            + (if $sha == "" then {} else {sha: $sha} end)
+          ' | gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/coverage-badge.json" --input -

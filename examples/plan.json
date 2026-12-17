@@ -1,0 +1,35 @@
+{
+  "window_start": "2026-12-19T23:00:00-05:00",
+  "window_end": "2026-12-20T00:10:00-05:00",
+  "rollback_minutes": 15,
+  "verification_minutes": 10,
+  "tasks": [
+    {
+      "id": "prechecks",
+      "minutes": 5,
+      "depends_on": []
+    },
+    {
+      "id": "site-a-uplink",
+      "minutes": 20,
+      "depends_on": [
+        "prechecks"
+      ]
+    },
+    {
+      "id": "site-b-uplink",
+      "minutes": 25,
+      "depends_on": [
+        "prechecks"
+      ]
+    },
+    {
+      "id": "joint-validation",
+      "minutes": 15,
+      "depends_on": [
+        "site-a-uplink",
+        "site-b-uplink"
+      ]
+    }
+  ]
+}
